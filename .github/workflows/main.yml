@@ -1,0 +1,94 @@
+const TelegramBot = require("node-telegram-bot-api");
+
+// ✅ APNI TELEGRAM USER ID DALNA
+const OWNERS = [7095140085, 6286070966];
+
+// ✅ BOT TOKENS
+const botTokens = [
+  "8786979234:AAEwKSTqZuGQZNJDD6I-IcmYB_Yc0mOIE2U",
+  "8517342368:AAH8wu7GX-pIoKwK_F0yvl-SnZWhiyWmMMA",
+  "8692532219:AAHuqoYt20WLxOwky1XpOpQzE580xv1HrNM",
+  "8591040435:AAGijDEm2dXJffdgSu9nFUGNx7agPaELmn4"
+];
+
+// Saare bot instances yahan store honge
+const bots = [];
+
+// Chats jo current mein rename ho rahe hain. Key: chatId, Value: baseName
+const runningChats = new Map();
+
+// Rename loop ki speed. Telegram API rate limits ka dhyan rakhna.
+// Agar bahut zyada GCs hain, toh ise badhana pad sakta hai.
+const RENAME_DELAY = 300; // milliseconds
+
+// Emojis jo chat name ke end mein add honge
+const emojis = ["😂","🔥","😎","⚡","👑","💎","💥","🌟","🎯","🐉","🤙","😋"];
+
+// Owner check function
+function isOwner(userId){
+  return OWNERS.includes(userId);
+}
+
+// Rename loop function
+async function renameLoop(botInstance, chatId, baseName){
+  // Check karein ki kya yeh chat abhi bhi rename ho rahi hai
+  if(!runningChats.has(chatId)) {
+    console.log(`[Bot ${botInstance.token.substring(0,5)}...] Rename loop stopped for chat ${chatId}`);
+    return;
+  }
+
+  try{
+    const emoji = emojis[Math.floor(Math.random()*emojis.length)];
+    const newChatTitle = `${baseName} rnd ${emoji}`;
+    await botInstance.setChatTitle(chatId, newChatTitle);
+    console.log(`[Bot ${botInstance.token.substring(0,5)}...] Chat ${chatId} renamed to: "${newChatTitle}"`);
+  } catch(e) {
+    // Agar koi error aata hai (jaise Telegram API rate limit), toh log karein
+    console.error(`[Bot ${botInstance.token.substring(0,5)}...] Error renaming chat ${chatId}: ${e.message}`);
+    // Yahan tum delay ko badha sakte ho ya koi aur recovery mechanism add kar sakte ho
+  }
+
+  // Agla rename attempt RENAME_DELAY ke baad
+  setTimeout(() => renameLoop(botInstance, chatId, baseName), RENAME_DELAY);
+}
+
+// Har token ke liye ek naya bot instance banata hai
+function createBot(token){
+  const bot = new TelegramBot(token, { polling: true }); // Polling enable karein taaki messages receive ho sakein
+  console.log(`✅ Bot ${token.substring(0,5)}... started`);
+
+  // Start command handler
+  bot.onText(/\/start$/, msg => {
+    bot.sendMessage(msg.chat.id, `Bot ${token.substring(0,5)}... is running!`);
+  });
+
+  // Start spam (rename) command handler
+  bot.onText(/\/startspam (.+)/, async msg => {
+    const chatId = msg.chat.id;
+    const userId = msg.from.id;
+    const chatTitle = msg.chat.title; // Current chat title le lo
+
+    // Owner check
+    if(!isOwner(userId)) {
+      return bot.sendMessage(chatId, "❌ Only owner/admin can start spam.");
+    }
+
+    // Agar chat pehle se rename ho rahi hai
+    if(runningChats.has(chatId)) {
+      return bot.sendMessage(chatId, "Already renaming this chat!");
+    }
+
+    const baseName = msg.text.split(" ").slice(1).join(" ");
+    if (!baseName) {
+      return bot.sendMessage(chatId, "Please provide a base name for renaming, e.g., /startspam MyAwesomeGC");
+    }
+
+    runningChats.set(chatId, baseName); // Chat ko renaming list mein add karein
+    bot.sendMessage(chatId, `⚡ Renaming started for "${chatTitle || chatId}" with base name "${baseName}"`);
+
+    // Ab sabhi bots ko is chat ke liye rename loop shuru karne ko kahin
+    bots.forEach(b => renameLoop(b, chatId, baseName));
+  });
+
+  // Stop spam (rename) command handler
+  bot.onText(/\/stopspam/,
